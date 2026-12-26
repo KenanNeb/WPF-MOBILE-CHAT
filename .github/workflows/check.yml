@@ -1,0 +1,23 @@
+name: check
+on: push
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - uses: NuGet/setup-nuget@v2
+      - run: nuget restore (Get-ChildItem *.sln).Name
+      - run: msbuild (Get-ChildItem *.sln).Name /p:Configuration=Release /v:m
+      - name: ui
+        shell: powershell
+        run: ./_chk/run.ps1 *>&1 | Tee-Object -FilePath _log.txt
+      - name: save
+        if: always()
+        shell: bash
+        run: |
+          git config user.name check; git config user.email noreply@anthropic.com
+          mkdir -p _shots; cp _log.txt _shots/ || true; git add -f _shots; git commit -qm "check results [skip ci]"; git push -q
