@@ -14,9 +14,6 @@ using System.Windows.Navigation;
 using System.Windows.Shapes;
 
 using AIMLbot;
-using System.Speech.Synthesis;
-using System.Threading;
-using System.Diagnostics;
 
 namespace WPF_MOBILE_CHAT_WB
 {
@@ -27,13 +24,16 @@ namespace WPF_MOBILE_CHAT_WB
     {
         public User ReceiverUser { get; set; }
         public User SenderUser { get; set; }
-        public string Aisp { get; set; }
         private List<Grid> _chatGrids;
+
+        // Bot bir dəfə, arxa fonda yüklənir (30 mindən çox cavabı var)
+        private readonly Task<Bot> _botTask;
+
         public MainWindow()
         {
             InitializeComponent();
             _chatGrids = new List<Grid>();
-            GetBotResponse();
+            _botTask = Task.Run(() => LoadBot());
         }
 
         private void Image_MouseEnter(object sender, MouseEventArgs e)
@@ -41,29 +41,43 @@ namespace WPF_MOBILE_CHAT_WB
             System.Windows.Application.Current.Shutdown();
         }
 
-        public void GetBotResponse()
+        private Bot LoadBot()
         {
-            Bot AI = new Bot();
-            //AI.loadSettings();
-            //AI.loadAIMLFromFiles();
-           // AI.isAcceptingUserInput = false;
-            //User myuser = new User("Boss", AI);
-            //AI.isAcceptingUserInput = true;
-            //Request r = new Request(t2.Text, myuser, AI);
-            //Result res = AI.Chat(r);
-            //Aisp = res.Output;
-            //SpeechSynthesizer reader = new SpeechSynthesizer();
-            //reader.SelectVoiceByHints(VoiceGender.Neutral, VoiceAge.Senior);
-            //reader.Speak(res.Output);
+            // AIMLbot "config" və "aiml" qovluqlarını cari qovluqda axtarır
+            Environment.CurrentDirectory = AppDomain.CurrentDomain.BaseDirectory;
 
+            var bot = new Bot();
+            bot.loadSettings();
+            bot.isAcceptingUserInput = false;
+            bot.loadAIMLFromFiles();
+            bot.isAcceptingUserInput = true;
+
+            SenderUser = new User("Boss", bot);
+            return bot;
+        }
+
+        /// <summary>Yazılan mətnə botun cavabını qaytarır.</summary>
+        public async Task<string> GetBotResponseAsync(string text)
+        {
+            try
+            {
+                Bot bot = await _botTask;
+                Result result = await Task.Run(() => bot.Chat(new Request(text, SenderUser, bot)));
+                return string.IsNullOrWhiteSpace(result.Output) ? "..." : result.Output.Trim();
+            }
+            catch (Exception ex)
+            {
+                return "Bot cavab verə bilmədi: " + ex.Message;
+            }
         }
 
 
-        private void t2_KeyDown(object sender, KeyEventArgs e)
+        private async void t2_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Return)
             {
-                //SendBtn.
+                e.Handled = true;
+                await SendMessageAsync();
             }
         }
         private Grid CreateMessagePanel(bool sender)
@@ -137,6 +151,9 @@ namespace WPF_MOBILE_CHAT_WB
             ListBoxChat.ItemsSource = null;
 
             ListBoxChat.ItemsSource = _chatGrids;
+
+            if (_chatGrids.Count > 0)
+                ListBoxChat.ScrollIntoView(_chatGrids[_chatGrids.Count - 1]);
         }
         private void LoadMessageData(User user, string message, Grid grid)
         {
@@ -157,56 +174,55 @@ namespace WPF_MOBILE_CHAT_WB
             textBlock.Text = message +"\n" + DateTime.Now.ToShortTimeString().PadRight(message.Length);
             border.Margin = new Thickness(135,5,0,5);
         }
-        private void RecevieMessage()
+        private void ReceiveMessage(string text)
         {
-            Task.Run(() =>
-            {
-               
+            var newGrid = CreateMessagePanel(false);
 
-                Application.Current.Dispatcher.Invoke(() =>
-                {
-                    var newGrid = CreateMessagePanel(false);
-
-                    LoadMessageData(SenderUser, Aisp , newGrid);
-
-                    _chatGrids.Add(newGrid);
-
-                    RefreshChat();
-                });
-            });
-        }
-
-
-        private void SendBtn_Click(object sender, RoutedEventArgs e)
-        {
-            if (!(string.IsNullOrWhiteSpace(t2.Text)))
-            {
-
-            GetBotResponse();
-            var newGrid = CreateMessagePanel(true);
-
-            LoadMessageData2(ReceiverUser, t2.Text.ToString(), newGrid);
+            LoadMessageData(SenderUser, text, newGrid);
 
             _chatGrids.Add(newGrid);
 
-            t2.Text = string.Empty;
             RefreshChat();
+        }
 
-            RecevieMessage();
-            }
-            else
+        private void AddMyMessage(string text)
+        {
+            var newGrid = CreateMessagePanel(true);
+
+            LoadMessageData2(ReceiverUser, text, newGrid);
+
+            _chatGrids.Add(newGrid);
+
+            RefreshChat();
+        }
+
+        private async Task SendMessageAsync()
+        {
+            string text = t2.Text.Trim();
+            if (text.Length == 0)
             {
-                MessageBox.Show(" You did not write anything, please write text", "False Input",MessageBoxButton.OK , MessageBoxImage.Information);
+                MessageBox.Show(" You did not write anything, please write text", "False Input", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
             }
+
+            t2.Text = string.Empty;
+            AddMyMessage(text);
+
+            ReceiveMessage(await GetBotResponseAsync(text));
+        }
+
+        private async void SendBtn_Click(object sender, RoutedEventArgs e)
+        {
+            await SendMessageAsync();
         }
 
         private void Attach_MouseDown(object sender, MouseButtonEventArgs e)
         {
-            System.Windows.Forms.FolderBrowserDialog openFileDlg = new System.Windows.Forms.FolderBrowserDialog();
-            var result = openFileDlg.ShowDialog();
-            if (result.ToString() != string.Empty)
+            var dialog = new Microsoft.Win32.OpenFileDialog();
+            if (dialog.ShowDialog(this) == true)
             {
-                t2.Text = openFileDlg.SelectedPath;
+                // Bot faylı oxumur, ona görə yalnız adı yazışmada görünür
+                AddMyMessage("📎 " + System.IO.Path.GetFileName(dialog.FileName));
             }
         }
     }
